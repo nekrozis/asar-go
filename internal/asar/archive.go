@@ -69,31 +69,33 @@ func (d directory) MarshalJSON() ([]byte, error) {
 }
 
 // Keep the archive's key order for the list command.
-func (d *directory) UnmarshalJSON(data []byte) error {
+func decodeDirectory(data []byte, base string) (*directory, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	start, err := decoder.Token()
 	if err != nil || start != json.Delim('{') {
-		return errors.New("files must be an object")
+		return nil, errors.New("files must be an object")
 	}
-	*d = *newDirectory()
+	d := newDirectory()
 	for decoder.More() {
 		token, err := decoder.Token()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		name := token.(string)
 		if !validName(name) {
-			return fmt.Errorf("invalid entry name %q", name)
+			return nil, fmt.Errorf("invalid entry name %q", name)
 		}
 		if _, exists := d.entries[name]; exists {
-			return fmt.Errorf("duplicate entry name %q", name)
+			return nil, fmt.Errorf("duplicate entry name %q", name)
 		}
-		var node *entry
-		if err := decoder.Decode(&node); err != nil {
-			return fmt.Errorf("entry %q: %w", name, err)
+		fullName := path.Join(base, name)
+		var raw json.RawMessage
+		if err := decoder.Decode(&raw); err != nil {
+			return nil, fmt.Errorf("entry %q: %w", fullName, err)
 		}
-		if node == nil {
-			return fmt.Errorf("entry %q is null", name)
+		node, err := decodeEntry(raw, fullName)
+		if err != nil {
+			return nil, err
 		}
 		d.entries[name] = node
 		d.names = append(d.names, name)
@@ -103,7 +105,7 @@ func (d *directory) UnmarshalJSON(data []byte) error {
 	slices.SortStableFunc(d.names, func(a, b string) int {
 		return cmp.Compare(jsIndex(a), jsIndex(b))
 	})
-	return err
+	return d, err
 }
 
 func jsIndex(name string) int64 {
@@ -172,16 +174,13 @@ func readArchive(file *os.File) (*Archive, error) {
 	if _, err := io.ReadFull(file, data); err != nil {
 		return nil, err
 	}
-	var header index
-	if err := json.Unmarshal(data, &header); err != nil {
+	files, err := decodeHeader(data)
+	if err != nil {
 		return nil, fmt.Errorf("invalid ASAR header: %w", err)
-	}
-	if header.Files == nil {
-		return nil, errors.New("ASAR header is missing files")
 	}
 	dataStart := 8 + headerSize
 	dataSize := info.Size() - dataStart
-	if err := walk(header.Files, "", func(name string, e *entry) error {
+	if err := walk(files, "", func(name string, e *entry) error {
 		if err := validateEntry(e, dataSize); err != nil {
 			return fmt.Errorf("entry %q: %w", name, err)
 		}
@@ -189,7 +188,7 @@ func readArchive(file *os.File) (*Archive, error) {
 	}); err != nil {
 		return nil, err
 	}
-	return &Archive{file, file.Name() + ".unpacked", dataStart, header.Files}, nil
+	return &Archive{file, file.Name() + ".unpacked", dataStart, files}, nil
 }
 
 func validateEntry(e *entry, dataSize int64) error {
