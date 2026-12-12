@@ -34,7 +34,7 @@ func TestPackExtractAndReplace(t *testing.T) {
 		t.Fatal(err)
 	}
 	extracted := filepath.Join(temp, "out")
-	if err := archive.Extract(extracted); err != nil {
+	if err := archive.Extract(extracted, ExtractOptions{}); err != nil {
 		archive.Close()
 		t.Fatal(err)
 	}
@@ -108,8 +108,12 @@ func TestExtractFileThroughDirectoryLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	if err := a.ExtractFile("alias/file", temp); err != nil {
+	if err := a.ExtractFile("alias/file", temp, ExtractOptions{}); err != nil {
 		t.Fatal(err)
+	}
+	if err := a.ExtractFile("alias/file", temp, ExtractOptions{Verify: true}); err == nil ||
+		!strings.Contains(err.Error(), "missing integrity metadata") {
+		t.Fatalf("expected an error for missing integrity metadata, got %v", err)
 	}
 	out, err := os.ReadFile(filepath.Join(temp, "file"))
 	if err != nil || string(out) != "abc" {

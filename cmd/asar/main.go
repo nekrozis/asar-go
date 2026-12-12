@@ -42,6 +42,7 @@ func run(args []string, out io.Writer) error {
 	flags.SetOutput(out)
 	help := flags.BoolP("help", "h", false, "show command help")
 	var opts asar.PackOptions
+	var extractOpts asar.ExtractOptions
 	var states bool
 	var operands []string
 	switch command {
@@ -62,8 +63,10 @@ func run(args []string, out io.Writer) error {
 		flags.BoolVarP(&states, "is-pack", "i", false, "show whether each entry is packed")
 	case "extract-file", "ef":
 		command, operands = "extract-file", []string{"archive", "file"}
+		flags.BoolVar(&extractOpts.Verify, "verify", false, "verify file integrity before writing the extracted file")
 	case "extract", "e":
 		command, operands = "extract", []string{"archive", "dest"}
+		flags.BoolVar(&extractOpts.Verify, "verify", false, "verify each file before writing the extracted file")
 	default:
 		return fmt.Errorf("unknown command %q (see asar --help)", command)
 	}
@@ -106,8 +109,8 @@ func run(args []string, out io.Writer) error {
 		}
 		return buffer.Flush()
 	case "extract-file":
-		return archive.ExtractFile(positional[1], ".")
+		return archive.ExtractFile(positional[1], ".", extractOpts)
 	default:
-		return archive.Extract(positional[1])
+		return archive.Extract(positional[1], extractOpts)
 	}
 }

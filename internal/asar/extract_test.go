@@ -89,13 +89,79 @@ func TestExtractRejectsSidecarRootSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	for _, err := range []error{a.Extract(dest), a.ExtractFile("external", dest)} {
+	for _, err := range []error{a.Extract(dest, ExtractOptions{}), a.ExtractFile("external", dest, ExtractOptions{})} {
 		if err == nil || !strings.Contains(err.Error(), "must be a real directory") {
 			t.Fatalf("expected sidecar directory error, got %v", err)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(dest, "external")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("unexpected sidecar output: %v", err)
+	}
+}
+
+func TestVerifyDoesNotPublishCorruptFiles(t *testing.T) {
+	temp := t.TempDir()
+	src, dest := filepath.Join(temp, "src"), filepath.Join(temp, "dest")
+	for _, dir := range []string{src, dest} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"0-packed", "1-external", "2-good"} {
+		if err := os.WriteFile(filepath.Join(src, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name := filepath.Join(temp, "app.asar")
+	if _, err := Pack(src, name, PackOptions{Unpack: "1-external"}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := Open(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offset := a.dataStart + a.files.entries["0-packed"].offset
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.OpenFile(name, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := file.WriteAt([]byte("X"), offset)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(name+".unpacked", "1-external"), []byte("X-external"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dest, "0-packed"), []byte("keep me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a, err = Open(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	opts := ExtractOptions{Verify: true}
+	err = a.Extract(dest, opts)
+	if err == nil || !strings.Contains(err.Error(), `"0-packed": SHA-256 mismatch`) ||
+		!strings.Contains(err.Error(), `"1-external": SHA-256 mismatch`) {
+		t.Fatalf("unexpected integrity errors: %v", err)
+	}
+	for filename, want := range map[string]string{"0-packed": "keep me", "2-good": "2-good"} {
+		got, err := os.ReadFile(filepath.Join(dest, filename))
+		if err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v; want %q", filename, got, err, want)
+		}
+	}
+	if err := a.ExtractFile("1-external", dest, opts); err == nil || !strings.Contains(err.Error(), "SHA-256 mismatch") {
+		t.Fatalf("expected an unpacked hash mismatch: %v", err)
+	}
+	entries, err := os.ReadDir(dest)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("unexpected files left in the destination: %v, %v", entries, err)
 	}
 }
 

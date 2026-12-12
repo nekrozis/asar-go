@@ -13,7 +13,11 @@ import (
 	"strings"
 )
 
-func (a *Archive) ExtractFile(name, dest string) error {
+type ExtractOptions struct {
+	Verify bool
+}
+
+func (a *Archive) ExtractFile(name, dest string, opts ExtractOptions) error {
 	name, err := archivePath(strings.TrimLeft(name, "/\\"))
 	if err != nil {
 		return err
@@ -30,10 +34,10 @@ func (a *Archive) ExtractFile(name, dest string) error {
 		return err
 	}
 	defer root.Close()
-	return a.extractRegular(root, path.Base(name), resolved, e)
+	return a.extractRegular(root, path.Base(name), resolved, e, opts)
 }
 
-func (a *Archive) Extract(dest string) error {
+func (a *Archive) Extract(dest string, opts ExtractOptions) error {
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return err
 	}
@@ -44,7 +48,7 @@ func (a *Archive) Extract(dest string) error {
 	defer root.Close()
 	var failures []error
 	if err := walk(a.files, "", func(name string, e *entry) error {
-		if err := a.extractEntry(root, name, e); err != nil {
+		if err := a.extractEntry(root, name, e, opts); err != nil {
 			failures = append(failures, fmt.Errorf("extract %q: %w", name, err))
 		}
 		return nil
@@ -54,7 +58,7 @@ func (a *Archive) Extract(dest string) error {
 	return errors.Join(failures...)
 }
 
-func (a *Archive) extractEntry(root *os.Root, name string, e *entry) error {
+func (a *Archive) extractEntry(root *os.Root, name string, e *entry, opts ExtractOptions) error {
 	if e.Files != nil {
 		local, err := filepath.Localize(name)
 		if err != nil {
@@ -63,7 +67,7 @@ func (a *Archive) extractEntry(root *os.Root, name string, e *entry) error {
 		return root.MkdirAll(local, 0o755)
 	}
 	if e.Link == "" {
-		return a.extractRegular(root, name, name, e)
+		return a.extractRegular(root, name, name, e, opts)
 	}
 	if runtime.GOOS == "windows" {
 		resolved, target, err := a.resolve(name)
@@ -73,7 +77,7 @@ func (a *Archive) extractEntry(root *os.Root, name string, e *entry) error {
 		if target.Files != nil {
 			return root.MkdirAll(filepath.FromSlash(name), 0o755)
 		}
-		return a.extractRegular(root, name, resolved, target)
+		return a.extractRegular(root, name, resolved, target, opts)
 	}
 	return writeLink(root, name, e.Link)
 }
@@ -156,10 +160,17 @@ func openRealDirectory(root *os.Root, name string) (*os.Root, error) {
 	return child, nil
 }
 
-func (a *Archive) extractRegular(root *os.Root, dest, name string, e *entry) error {
+func (a *Archive) extractRegular(root *os.Root, dest, name string, e *entry, opts ExtractOptions) error {
+	var verification *integrity
+	if opts.Verify {
+		verification = e.Integrity
+		if verification == nil {
+			return fmt.Errorf("%q is missing integrity metadata", name)
+		}
+	}
 	if !e.Unpacked {
 		content := io.NewSectionReader(a.file, a.dataStart+e.offset, *e.Size)
-		return writeRegular(root, dest, content, *e.Size, e.Executable)
+		return writeRegular(root, dest, content, *e.Size, e.Executable, verification)
 	}
 	local, err := filepath.Localize(name)
 	if err != nil {
@@ -187,10 +198,13 @@ func (a *Archive) extractRegular(root *os.Root, dest, name string, e *entry) err
 	if !info.Mode().IsRegular() {
 		return errors.New("unpacked entry must be a regular file")
 	}
-	return writeRegular(root, dest, file, info.Size(), e.Executable)
+	if opts.Verify && info.Size() != *e.Size {
+		return fmt.Errorf("unpacked file size mismatch: got %d, want %d", info.Size(), *e.Size)
+	}
+	return writeRegular(root, dest, file, info.Size(), e.Executable, verification)
 }
 
-func writeRegular(root *os.Root, name string, content io.Reader, size int64, executable bool) error {
+func writeRegular(root *os.Root, name string, content io.Reader, size int64, executable bool, verification *integrity) error {
 	local, err := filepath.Localize(name)
 	if err != nil {
 		return err
@@ -209,7 +223,12 @@ func writeRegular(root *os.Root, name string, content io.Reader, size int64, exe
 		return err
 	}
 	defer root.Remove(temporary)
-	_, copyErr := io.CopyN(file, content, size)
+	var copyErr error
+	if verification == nil {
+		_, copyErr = io.CopyN(file, content, size)
+	} else {
+		copyErr = verification.copyVerified(file, content, size)
+	}
 	if err := errors.Join(copyErr, file.Close()); err != nil {
 		return err
 	}

@@ -144,9 +144,9 @@ func TestUpstreamInterop(t *testing.T) {
 	if got, want := ours("l", "go.asar", "-i"), upstream("l", "node.asar", "-i"); !bytes.Equal(got, want) {
 		t.Fatalf("packed lists differ:\nGo:\n%s\nupstream:\n%s", got, want)
 	}
-	ours("e", "node.asar", "go-out")
+	ours("e", "node.asar", "go-out", "--verify")
 	upstream("e", "go.asar", "node-out")
-	ours("ef", "node.asar", "nested/assets/路.txt")
+	ours("ef", "node.asar", "nested/assets/路.txt", "--verify")
 	assertContent(t, "路.txt", files["nested/assets/路.txt"])
 	for _, out := range []string{"go-out", "node-out"} {
 		for name, data := range files {

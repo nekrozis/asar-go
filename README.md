@@ -31,6 +31,8 @@ asar extract app.asar out
 
 Packing records SHA-256 hashes for each file and its blocks. Reading also supports archives without integrity metadata. When repacking an Electron app that uses embedded ASAR integrity validation, update the embedded header hash in the app's packaging workflow.
 
+Pass `--verify` to `extract` or `extract-file` to verify each regular file against its recorded SHA-256 hashes before replacing the destination. Verification requires integrity metadata for each file and covers both packed and unpacked data. It checks data against the archive header. Establish trust in the header separately when authenticity matters.
+
 ### Compatibility
 
 The Go and upstream CLIs can read each other's archives. Their output archives may differ byte for byte. The Go CLI supports common wildcards, `**`, brace alternatives, and directory prefixes. Scripts that rely on minimatch extglobs or its hidden-path and escaping rules may need changes.
