@@ -45,19 +45,25 @@ jobs:
 
           mkdir -p dist
           staging="$(mktemp -d)"
-          package_files=(README.md LICENSE THIRD_PARTY_NOTICES.md licenses)
-          mkdir "$staging/licenses"
-          cp README.md LICENSE THIRD_PARTY_NOTICES.md "$staging/"
+          package_files=(README.md LICENSE THIRD_PARTY_NOTICES.txt)
+          cp "${package_files[@]}" "$staging/"
           go mod download
           doublestar="$(go list -m -f '{{.Dir}}' github.com/bmatcuk/doublestar/v4)"
           pflag="$(go list -m -f '{{.Dir}}' github.com/spf13/pflag)"
           go_root="$(go env GOROOT)"
-          cp "$doublestar/LICENSE" "$staging/licenses/doublestar-LICENSE"
-          cp "$pflag/LICENSE" "$staging/licenses/pflag-LICENSE"
-          cp "$go_root/LICENSE" "$staging/licenses/go-LICENSE"
-          cp "$go_root/PATENTS" "$staging/licenses/go-PATENTS"
-          cp "$go_root/src/vendor/golang.org/x/net/LICENSE" "$staging/licenses/go-x-net-LICENSE"
-          cp "$go_root/src/vendor/golang.org/x/net/PATENTS" "$staging/licenses/go-x-net-PATENTS"
+          go_net="$go_root/src/vendor/golang.org/x/net"
+          append_notice() {
+            printf '\n\n--- %s ---\n\n' "$1"
+            cat "$2"
+          }
+          {
+            append_notice "github.com/bmatcuk/doublestar/v4 LICENSE" "$doublestar/LICENSE"
+            append_notice "github.com/spf13/pflag LICENSE" "$pflag/LICENSE"
+            append_notice "Go standard library and runtime LICENSE" "$go_root/LICENSE"
+            append_notice "Go standard library and runtime PATENTS" "$go_root/PATENTS"
+            append_notice "golang.org/x/net LICENSE" "$go_net/LICENSE"
+            append_notice "golang.org/x/net PATENTS" "$go_net/PATENTS"
+          } >> "$staging/THIRD_PARTY_NOTICES.txt"
           for os in linux darwin windows; do
             for arch in amd64 arm64; do
               binary=asar

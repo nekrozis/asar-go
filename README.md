@@ -56,4 +56,4 @@ GitHub Actions runs the tests on Linux, Windows, and macOS. To prepare a release
 
 ## License
 
-This project is available under the [MIT License](LICENSE). See [Third-party notices](THIRD_PARTY_NOTICES.md) for the upstream and dependency acknowledgments.
+This project is available under the [MIT License](LICENSE). The release workflow packages [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) with the upstream notice and the full dependency license texts.
