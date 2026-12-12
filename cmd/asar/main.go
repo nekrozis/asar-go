@@ -2,6 +2,7 @@ package main
 
 import (
 	"asar/internal/asar"
+	"bufio"
 	"fmt"
 	"io"
 	"os"
@@ -99,7 +100,11 @@ func run(args []string, out io.Writer) error {
 	defer archive.Close()
 	switch command {
 	case "list":
-		return archive.List(out, states)
+		buffer := bufio.NewWriter(out)
+		if err := archive.List(buffer, states); err != nil {
+			return err
+		}
+		return buffer.Flush()
 	case "extract-file":
 		return archive.ExtractFile(positional[1], ".")
 	default:

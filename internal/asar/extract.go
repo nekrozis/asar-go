@@ -41,12 +41,16 @@ func (a *Archive) Extract(dest string) error {
 		return err
 	}
 	defer root.Close()
-	return walk(a.files, "", func(name string, e *entry) error {
+	var failures []error
+	if err := walk(a.files, "", func(name string, e *entry) error {
 		if err := a.extractEntry(root, name, e); err != nil {
-			return fmt.Errorf("extract %q: %w", name, err)
+			failures = append(failures, fmt.Errorf("extract %q: %w", name, err))
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	return errors.Join(failures...)
 }
 
 func (a *Archive) extractEntry(root *os.Root, name string, e *entry) error {
