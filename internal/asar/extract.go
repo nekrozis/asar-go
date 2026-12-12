@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -86,20 +87,73 @@ func writeLink(root *os.Root, name, target string) error {
 	if err != nil {
 		return err
 	}
-	parent := filepath.Dir(localName)
-	relative, err := filepath.Rel(parent, localTarget)
+	parentPath := filepath.Dir(localName)
+	relative, err := filepath.Rel(parentPath, localTarget)
 	if err != nil {
 		return err
 	}
-	if err := root.MkdirAll(parent, 0o755); err != nil {
+	parent, err := openLinkParent(root, parentPath)
+	if err != nil {
 		return err
 	}
-	temporary := filepath.Join(parent, ".asar-"+rand.Text())
-	if err := root.Symlink(relative, temporary); err != nil {
+	defer parent.Close()
+	// The target may be extracted later. Stat through the original root so
+	// any existing redirects must still resolve within it.
+	if _, err := root.Stat(localTarget); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("check symbolic link target %q: %w", target, err)
+	}
+	temporary := ".asar-" + rand.Text()
+	if err := parent.Symlink(relative, temporary); err != nil {
 		return err
 	}
-	defer root.Remove(temporary)
-	return root.Rename(temporary, localName)
+	defer parent.Remove(temporary)
+	return root.Rename(filepath.Join(parentPath, temporary), localName)
+}
+
+// Relative targets are computed from the archive path. The link must be
+// installed at that actual depth, so its parents cannot be symlinks.
+func openLinkParent(root *os.Root, name string) (*os.Root, error) {
+	parent, err := root.OpenRoot(".")
+	if err != nil || name == "." {
+		return parent, err
+	}
+	for component := range strings.SplitSeq(name, string(filepath.Separator)) {
+		if err := parent.Mkdir(component, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+			parent.Close()
+			return nil, err
+		}
+		child, err := openRealDirectory(parent, component)
+		parent.Close()
+		if err != nil {
+			return nil, fmt.Errorf("open symbolic link parent %q: %w", name, err)
+		}
+		parent = child
+	}
+	return parent, nil
+}
+
+func openRealDirectory(root *os.Root, name string) (*os.Root, error) {
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() || info.Mode()&fs.ModeSymlink != 0 {
+		return nil, fmt.Errorf("%q must be a real directory", name)
+	}
+	child, err := root.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := child.Stat(".")
+	if err != nil {
+		child.Close()
+		return nil, err
+	}
+	if !os.SameFile(info, opened) {
+		child.Close()
+		return nil, fmt.Errorf("directory %q changed while opening it", name)
+	}
+	return child, nil
 }
 
 func (a *Archive) extractRegular(root *os.Root, dest, name string, e *entry) error {
@@ -111,9 +165,14 @@ func (a *Archive) extractRegular(root *os.Root, dest, name string, e *entry) err
 	if err != nil {
 		return err
 	}
-	sidecar, err := os.OpenRoot(a.sidecar)
+	parent, err := os.OpenRoot(filepath.Dir(a.sidecar))
 	if err != nil {
 		return err
+	}
+	defer parent.Close()
+	sidecar, err := openRealDirectory(parent, filepath.Base(a.sidecar))
+	if err != nil {
+		return fmt.Errorf("open unpacked directory: %w", err)
 	}
 	defer sidecar.Close()
 	file, err := sidecar.Open(local)
