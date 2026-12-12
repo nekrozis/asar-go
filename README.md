@@ -53,3 +53,7 @@ go test -count=1 -v ./...
 ```
 
 GitHub Actions runs the tests on Linux, Windows, and macOS. To prepare a release, run the [Release draft workflow](https://github.com/nekrozis/asar-go/actions/workflows/release-draft.yml) on `main` with a version such as `v0.1.0`. Review and publish the resulting draft in GitHub Releases when ready.
+
+## License
+
+This project is available under the [MIT License](LICENSE). See [Third-party notices](THIRD_PARTY_NOTICES.md) for the upstream and dependency acknowledgments.

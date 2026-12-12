@@ -45,6 +45,19 @@ jobs:
 
           mkdir -p dist
           staging="$(mktemp -d)"
+          package_files=(README.md LICENSE THIRD_PARTY_NOTICES.md licenses)
+          mkdir "$staging/licenses"
+          cp README.md LICENSE THIRD_PARTY_NOTICES.md "$staging/"
+          go mod download
+          doublestar="$(go list -m -f '{{.Dir}}' github.com/bmatcuk/doublestar/v4)"
+          pflag="$(go list -m -f '{{.Dir}}' github.com/spf13/pflag)"
+          go_root="$(go env GOROOT)"
+          cp "$doublestar/LICENSE" "$staging/licenses/doublestar-LICENSE"
+          cp "$pflag/LICENSE" "$staging/licenses/pflag-LICENSE"
+          cp "$go_root/LICENSE" "$staging/licenses/go-LICENSE"
+          cp "$go_root/PATENTS" "$staging/licenses/go-PATENTS"
+          cp "$go_root/src/vendor/golang.org/x/net/LICENSE" "$staging/licenses/go-x-net-LICENSE"
+          cp "$go_root/src/vendor/golang.org/x/net/PATENTS" "$staging/licenses/go-x-net-PATENTS"
           for os in linux darwin windows; do
             for arch in amd64 arm64; do
               binary=asar
@@ -58,9 +71,9 @@ jobs:
               fi
               name="asar-$VERSION-$os-$arch"
               if [[ "$os" == windows ]]; then
-                zip -j "dist/$name.zip" "$staging/$binary" README.md
+                (cd "$staging" && zip -qr "$GITHUB_WORKSPACE/dist/$name.zip" "$binary" "${package_files[@]}")
               else
-                tar -czf "dist/$name.tar.gz" -C "$staging" "$binary" -C "$GITHUB_WORKSPACE" README.md
+                tar -czf "dist/$name.tar.gz" -C "$staging" "$binary" "${package_files[@]}"
               fi
             done
           done
