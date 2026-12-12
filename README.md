@@ -2,6 +2,10 @@
 
 `asar-go` provides the `asar` command for creating and extracting Electron ASAR archives. Copy the executable to a machine with a matching operating system and architecture. It runs without Go, Node.js, or npm installed.
 
+## Downloads
+
+Choose a build from [GitHub Releases](https://github.com/nekrozis/asar-go/releases). Builds are available for Windows, macOS, and Linux in x86-64 (`amd64`) and ARM64 variants. The release includes `SHA256SUMS.txt` for checking the archives.
+
 ## Build
 
 Build with Go 1.25 or later. In Windows PowerShell, run the following commands.
@@ -47,3 +51,5 @@ npm install --prefix $oracle --ignore-scripts @electron/asar@4.3.4
 $env:ASAR_ORACLE = Join-Path $oracle 'node_modules/@electron/asar/bin/asar.mjs'
 go test -count=1 -v ./...
 ```
+
+GitHub Actions runs the tests on Linux, Windows, and macOS. To prepare a release, run the [Release draft workflow](https://github.com/nekrozis/asar-go/actions/workflows/release-draft.yml) on `main` with a version such as `v0.1.0`. Review and publish the resulting draft in GitHub Releases when ready.
