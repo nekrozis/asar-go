@@ -63,26 +63,99 @@ func TestPackExtractAndReplace(t *testing.T) {
 	}
 }
 
-func TestOpenRejectsInvalidFileRange(t *testing.T) {
-	size := int64(1)
+func TestListAndExtractWithUnusableEntries(t *testing.T) {
+	size := int64(3)
 	root := newDirectory()
-	root.entries["entry"] = &entry{Size: &size, Offset: "0"}
-	root.names = []string{"entry"}
+	root.entries["truncated"] = &entry{Size: &size, Offset: "3"}
+	root.entries["link"] = &entry{Link: "../missing"}
+	root.entries["intact"] = &entry{Size: &size, Offset: "0"}
+	root.names = []string{"truncated", "link", "intact"}
 	header, err := encodeHeader(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := filepath.Join(t.TempDir(), "truncated.asar")
-	if err := os.WriteFile(name, header, 0o644); err != nil {
+	temp := t.TempDir()
+	name := filepath.Join(temp, "truncated.asar")
+	if err := os.WriteFile(name, append(header, "abcx"...), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	archive, err := Open(name)
-	if err == nil {
-		archive.Close()
-		t.Fatal("opened an archive with a truncated payload")
-	}
-	if !strings.Contains(err.Error(), "file range") {
+	if err != nil {
 		t.Fatal(err)
+	}
+	defer archive.Close()
+	var listing bytes.Buffer
+	if err := archive.List(&listing, false); err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.FromSlash("/truncated\n/link\n/intact\n"); listing.String() != want {
+		t.Fatalf("list = %q; want %q", listing.String(), want)
+	}
+	opts := ExtractOptions{}
+	for _, tc := range []struct{ entry, want string }{
+		{"truncated", "file range"},
+		{"link", "invalid archive path"},
+	} {
+		if err := archive.ExtractFile(tc.entry, temp, opts); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("extract-file %q: got %v; want %q", tc.entry, err, tc.want)
+		}
+		if _, err := os.Lstat(filepath.Join(temp, tc.entry)); !os.IsNotExist(err) {
+			t.Errorf("unexpected output for %q: %v", tc.entry, err)
+		}
+	}
+	if err := archive.ExtractFile("intact", temp, opts); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(temp, "out")
+	err = archive.Extract(out, opts)
+	if err == nil || !strings.Contains(err.Error(), "file range") || !strings.Contains(err.Error(), "invalid archive path") {
+		t.Fatalf("expected both extraction errors, got %v", err)
+	}
+	for _, dir := range []string{temp, out} {
+		data, err := os.ReadFile(filepath.Join(dir, "intact"))
+		if err != nil || string(data) != "abc" {
+			t.Errorf("%s: intact file = %q, %v; want abc", dir, data, err)
+		}
+	}
+	if entries, err := os.ReadDir(out); err != nil || len(entries) != 1 || entries[0].Name() != "intact" {
+		t.Fatalf("unexpected files in output: %v, %v", entries, err)
+	}
+}
+
+func TestPackRejectsReplacingSidecarOfTruncatedArchive(t *testing.T) {
+	temp := t.TempDir()
+	src := filepath.Join(temp, "input")
+	if err := os.Mkdir(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"external", "packed"} {
+		if err := os.WriteFile(filepath.Join(src, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name := filepath.Join(temp, "app.asar")
+	opts := PackOptions{Unpack: "external"}
+	if _, err := Pack(src, name, opts); err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old = old[:len(old)-1]
+	if err := os.WriteFile(name, old, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Pack(src, name, opts); err == nil || !strings.Contains(err.Error(), "file range") {
+		t.Fatalf("expected previous archive validation error, got %v", err)
+	}
+	data, err := os.ReadFile(name)
+	if err != nil || !bytes.Equal(data, old) {
+		t.Fatalf("previous archive changed: %v", err)
+	}
+	data, err = os.ReadFile(filepath.Join(name+".unpacked", "external"))
+	if err != nil || string(data) != "external" {
+		t.Fatalf("previous sidecar changed: %q, %v", data, err)
 	}
 }
 

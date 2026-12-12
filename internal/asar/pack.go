@@ -413,8 +413,8 @@ func publishArchive(stage, dest string) (keepStage bool, err error) {
 		if err != nil {
 			return false, fmt.Errorf("read previous archive before replacing its sidecar: %w", err)
 		}
-		if err := previous.Close(); err != nil {
-			return false, err
+		if err := errors.Join(previous.checkPayloadReferences(), previous.Close()); err != nil {
+			return false, fmt.Errorf("check previous archive before replacing its sidecar: %w", err)
 		}
 		if err := os.Rename(sidecar, backup); err != nil {
 			return false, err

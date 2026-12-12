@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 func decodeHeader(data []byte) (*directory, error) {
@@ -51,12 +52,29 @@ func decodeEntry(data []byte, name string) (*entry, error) {
 	if _, ok := fields["offset"]; ok && e.Offset == "" {
 		return nil, fmt.Errorf("entry %q: offset must not be empty", name)
 	}
+	if strings.Trim(e.Offset, "0123456789") != "" {
+		return nil, fmt.Errorf("entry %q: offset must be a numeric string", name)
+	}
 	if raw, ok := fields["files"]; ok {
 		children, err := decodeDirectory(raw, name)
 		if err != nil {
 			return nil, fmt.Errorf("directory %q: %w", name, err)
 		}
+		if e.Size != nil || e.Link != "" || e.Offset != "" {
+			return nil, fmt.Errorf("entry %q: invalid directory metadata", name)
+		}
 		e.Files = children
+	} else if e.Link != "" {
+		if e.Size != nil || e.Offset != "" {
+			return nil, fmt.Errorf("entry %q: invalid link metadata", name)
+		}
+	} else {
+		if e.Size == nil || *e.Size < 0 {
+			return nil, fmt.Errorf("entry %q: missing or invalid file size", name)
+		}
+		if !e.Unpacked && e.Offset == "" {
+			return nil, fmt.Errorf("entry %q: packed file is missing an offset", name)
+		}
 	}
 	return e, nil
 }

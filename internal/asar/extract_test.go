@@ -148,8 +148,8 @@ func TestVerifyDoesNotPublishCorruptFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	offset := a.dataStart + a.files.entries["0-packed"].offset
-	if err := a.Close(); err != nil {
+	offset, err := a.packedOffset(a.files.entries["0-packed"])
+	if err := errors.Join(err, a.Close()); err != nil {
 		t.Fatal(err)
 	}
 	file, err := os.OpenFile(name, os.O_WRONLY, 0)

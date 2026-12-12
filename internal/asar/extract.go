@@ -34,7 +34,10 @@ func (a *Archive) ExtractFile(name, dest string, opts ExtractOptions) error {
 		return err
 	}
 	defer root.Close()
-	return a.extractRegular(root, path.Base(name), resolved, e, opts)
+	if err := a.extractRegular(root, path.Base(name), resolved, e, opts); err != nil {
+		return fmt.Errorf("extract %q: %w", name, err)
+	}
+	return nil
 }
 
 func (a *Archive) Extract(dest string, opts ExtractOptions) error {
@@ -79,7 +82,11 @@ func (a *Archive) extractEntry(root *os.Root, name string, e *entry, opts Extrac
 		}
 		return a.extractRegular(root, name, resolved, target, opts)
 	}
-	return writeLink(root, name, e.Link)
+	target, err := archivePath(e.Link)
+	if err != nil {
+		return err
+	}
+	return writeLink(root, name, target)
 }
 
 func writeLink(root *os.Root, name, target string) error {
@@ -168,11 +175,15 @@ func (a *Archive) extractRegular(root *os.Root, dest, name string, e *entry, opt
 	if opts.Verify {
 		verification = e.Integrity
 		if verification == nil {
-			return fmt.Errorf("%q is missing integrity metadata", name)
+			return errors.New("missing integrity metadata")
 		}
 	}
 	if !e.Unpacked {
-		content := io.NewSectionReader(a.file, a.dataStart+e.offset, *e.Size)
+		offset, err := a.packedOffset(e)
+		if err != nil {
+			return err
+		}
+		content := io.NewSectionReader(a.file, offset, *e.Size)
 		return writeRegular(root, dest, content, *e.Size, e.Executable, verification)
 	}
 	local, err := filepath.Localize(name)

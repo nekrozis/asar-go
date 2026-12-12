@@ -32,8 +32,6 @@ type entry struct {
 	Unpacked   bool       `json:"unpacked,omitempty"`
 	Executable bool       `json:"executable,omitempty"`
 	Integrity  *integrity `json:"integrity,omitempty"`
-
-	offset int64
 }
 
 type directory struct {
@@ -134,9 +132,12 @@ type Archive struct {
 	file      *os.File
 	sidecar   string
 	dataStart int64
+	dataSize  int64
 	files     *directory
 }
 
+// Open reads and validates the index. File ranges and link targets are
+// checked when an operation uses them.
 func Open(name string) (*Archive, error) {
 	file, err := os.Open(name)
 	if err != nil {
@@ -179,47 +180,38 @@ func readArchive(file *os.File) (*Archive, error) {
 		return nil, fmt.Errorf("invalid ASAR header: %w", err)
 	}
 	dataStart := 8 + headerSize
-	dataSize := info.Size() - dataStart
-	if err := walk(files, "", func(name string, e *entry) error {
-		if err := validateEntry(e, dataSize); err != nil {
+	return &Archive{
+		file:      file,
+		sidecar:   file.Name() + ".unpacked",
+		dataStart: dataStart,
+		dataSize:  info.Size() - dataStart,
+		files:     files,
+	}, nil
+}
+
+func (a *Archive) packedOffset(e *entry) (int64, error) {
+	offset, err := strconv.ParseInt(e.Offset, 10, 64)
+	if err != nil || offset < 0 || offset > a.dataSize || *e.Size > a.dataSize-offset {
+		return 0, errors.New("file range lies outside the archive")
+	}
+	return a.dataStart + offset, nil
+}
+
+// Retain strict archive checks before replacing an existing sidecar.
+func (a *Archive) checkPayloadReferences() error {
+	return walk(a.files, "", func(name string, e *entry) error {
+		var err error
+		switch {
+		case e.Link != "":
+			_, err = archivePath(e.Link)
+		case e.Offset != "":
+			_, err = a.packedOffset(e)
+		}
+		if err != nil {
 			return fmt.Errorf("entry %q: %w", name, err)
 		}
 		return nil
-	}); err != nil {
-		return nil, err
-	}
-	return &Archive{file, file.Name() + ".unpacked", dataStart, files}, nil
-}
-
-func validateEntry(e *entry, dataSize int64) error {
-	switch {
-	case e.Files != nil:
-		if e.Size != nil || e.Link != "" || e.Offset != "" {
-			return errors.New("invalid directory metadata")
-		}
-	case e.Link != "":
-		if e.Size != nil || e.Offset != "" {
-			return errors.New("invalid link metadata")
-		}
-		target, err := archivePath(e.Link)
-		if err != nil {
-			return err
-		}
-		e.Link = target
-	default:
-		if e.Size == nil || *e.Size < 0 {
-			return errors.New("missing or invalid file size")
-		}
-		if e.Unpacked && e.Offset == "" {
-			return nil
-		}
-		offset, err := strconv.ParseUint(e.Offset, 10, 63)
-		if err != nil || int64(offset) > dataSize || *e.Size > dataSize-int64(offset) {
-			return errors.New("file range lies outside the archive")
-		}
-		e.offset = int64(offset)
-	}
-	return nil
+	})
 }
 
 func align4(n int64) int64 { return (n + 3) &^ 3 }
@@ -289,7 +281,11 @@ func (a *Archive) resolve(name string) (string, *entry, error) {
 				if hops == maxSymlinkDepth {
 					return "", nil, errors.New("too many symbolic link levels")
 				}
-				name = path.Join(e.Link, tail)
+				target, err := archivePath(e.Link)
+				if err != nil {
+					return "", nil, fmt.Errorf("link %q: %w", prefix, err)
+				}
+				name = path.Join(target, tail)
 				break
 			}
 			if !more {
