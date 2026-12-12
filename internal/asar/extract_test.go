@@ -10,6 +10,33 @@ import (
 	"testing"
 )
 
+func TestWriteRegularCleansUpAfterRenameFailure(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "existing")
+	if err := os.Mkdir(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dest, "keep"), []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := writeRegular(root, "existing", strings.NewReader("new"), 3, false, nil); err == nil {
+		t.Fatal("expected replacing a directory with a regular file to fail")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "existing" {
+		t.Fatalf("unexpected output entries: %v, %v", entries, err)
+	}
+	data, err := os.ReadFile(filepath.Join(dest, "keep"))
+	if err != nil || string(data) != "original" {
+		t.Fatalf("existing content = %q, %v; want original", data, err)
+	}
+}
+
 func TestWriteLinkKeepsRelativeParentComponents(t *testing.T) {
 	dir := t.TempDir()
 	root, err := os.OpenRoot(dir)

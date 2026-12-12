@@ -110,8 +110,11 @@ func writeLink(root *os.Root, name, target string) error {
 	if err := parent.Symlink(relative, temporary); err != nil {
 		return err
 	}
-	defer parent.Remove(temporary)
-	return root.Rename(filepath.Join(parentPath, temporary), localName)
+	if err := root.Rename(filepath.Join(parentPath, temporary), localName); err != nil {
+		parent.Remove(temporary)
+		return err
+	}
+	return nil
 }
 
 // Relative targets are computed from the archive path. The link must be
@@ -209,11 +212,7 @@ func writeRegular(root *os.Root, name string, content io.Reader, size int64, exe
 	if err != nil {
 		return err
 	}
-	parent := filepath.Dir(local)
-	if err := root.MkdirAll(parent, 0o755); err != nil {
-		return err
-	}
-	temporary := filepath.Join(parent, ".asar-"+rand.Text())
+	temporary := filepath.Join(filepath.Dir(local), ".asar-"+rand.Text())
 	mode := os.FileMode(0o644)
 	if executable {
 		mode = 0o755
@@ -222,7 +221,12 @@ func writeRegular(root *os.Root, name string, content io.Reader, size int64, exe
 	if err != nil {
 		return err
 	}
-	defer root.Remove(temporary)
+	published := false
+	defer func() {
+		if !published {
+			root.Remove(temporary)
+		}
+	}()
 	var copyErr error
 	if verification == nil {
 		_, copyErr = io.CopyN(file, content, size)
@@ -232,5 +236,7 @@ func writeRegular(root *os.Root, name string, content io.Reader, size int64, exe
 	if err := errors.Join(copyErr, file.Close()); err != nil {
 		return err
 	}
-	return root.Rename(temporary, local)
+	err = root.Rename(temporary, local)
+	published = err == nil
+	return err
 }
