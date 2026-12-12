@@ -56,6 +56,19 @@ go test -count=1 -v ./...
 
 GitHub Actions runs the tests on Linux, Windows, and macOS. To prepare a release, run the [Release draft workflow](https://github.com/nekrozis/asar-go/actions/workflows/release-draft.yml) on `main` with a version such as `v0.1.0`. Review and publish the resulting draft in GitHub Releases when ready.
 
+### Rebuild a release
+
+From a clean checkout of the release tag, use Bash, Git, and the exact Go version in [`.go-version`](.go-version).
+
+```bash
+tag=v0.1.3
+git switch --detach "$tag"
+GOTOOLCHAIN="go$(cat .go-version)" bash scripts/build-release.sh "$tag"
+(cd dist && sha256sum --check /path/to/downloaded/SHA256SUMS.txt)
+```
+
+The build uses the commit time for archive timestamps and fixed archive entry order, permissions, and ownership. GitHub Actions builds on two separate Ubuntu runners with fresh Go caches and creates the draft only if the resulting archives match byte for byte.
+
 ## License
 
 This project is available under the [MIT License](LICENSE). The release workflow packages [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) with the upstream notice and the full dependency license texts.

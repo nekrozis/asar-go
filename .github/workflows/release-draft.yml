@@ -24,8 +24,10 @@ jobs:
     needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      matrix:
+        replica: [a, b]
     env:
-      CGO_ENABLED: '0'
       VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,62 +35,16 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: stable
-          check-latest: true
+          go-version-file: .go-version
+          cache: false
       - name: Build and package
         shell: bash
         run: |
-          if [[ ! "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "Enter a version such as v0.1.0." >&2
-            exit 1
-          fi
-
-          mkdir -p dist
-          staging="$(mktemp -d)"
-          package_files=(README.md LICENSE THIRD_PARTY_NOTICES.txt)
-          cp "${package_files[@]}" "$staging/"
-          go mod download
-          doublestar="$(go list -m -f '{{.Dir}}' github.com/bmatcuk/doublestar/v4)"
-          pflag="$(go list -m -f '{{.Dir}}' github.com/spf13/pflag)"
-          go_root="$(go env GOROOT)"
-          go_net="$go_root/src/vendor/golang.org/x/net"
-          append_notice() {
-            printf '\n\n--- %s ---\n\n' "$1"
-            cat "$2"
-          }
-          {
-            append_notice "github.com/bmatcuk/doublestar/v4 LICENSE" "$doublestar/LICENSE"
-            append_notice "github.com/spf13/pflag LICENSE" "$pflag/LICENSE"
-            append_notice "Go standard library and runtime LICENSE" "$go_root/LICENSE"
-            append_notice "Go standard library and runtime PATENTS" "$go_root/PATENTS"
-            append_notice "golang.org/x/net LICENSE" "$go_net/LICENSE"
-            append_notice "golang.org/x/net PATENTS" "$go_net/PATENTS"
-          } >> "$staging/THIRD_PARTY_NOTICES.txt"
-          for os in linux darwin windows; do
-            for arch in amd64 arm64; do
-              binary=asar
-              if [[ "$os" == windows ]]; then
-                binary=asar.exe
-              fi
-              GOOS="$os" GOARCH="$arch" go build -mod=readonly -trimpath \
-                -ldflags="-s -w -X main.version=$VERSION" -o "$staging/$binary" ./cmd/asar
-              if [[ "$os/$arch" == linux/amd64 ]]; then
-                test "$("$staging/$binary" --version)" = "$VERSION"
-              fi
-              name="asar-$VERSION-$os-$arch"
-              if [[ "$os" == windows ]]; then
-                (cd "$staging" && zip -qr "$GITHUB_WORKSPACE/dist/$name.zip" "$binary" "${package_files[@]}")
-              else
-                tar -czf "dist/$name.tar.gz" -C "$staging" "$binary" "${package_files[@]}"
-              fi
-            done
-          done
-          cd dist
-          sha256sum ./*.tar.gz ./*.zip > SHA256SUMS.txt
-          sha256sum --check SHA256SUMS.txt
+          export GOCACHE="$RUNNER_TEMP/asar-go-build" GOMODCACHE="$RUNNER_TEMP/asar-go-mod"
+          bash scripts/build-release.sh "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-assets
+          name: release-${{ matrix.replica }}
           path: dist/
           if-no-files-found: error
 
@@ -104,8 +60,14 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-assets
-          path: dist
+          pattern: release-*
+          path: builds
+      - name: Compare independent builds
+        shell: bash
+        run: |
+          (cd builds/release-a && sha256sum --check SHA256SUMS.txt)
+          (cd builds/release-b && sha256sum --check SHA256SUMS.txt)
+          diff -qr builds/release-a builds/release-b
       - name: Create GitHub Release draft
         shell: bash
         run: |
@@ -114,7 +76,6 @@ jobs:
             printf 'Tag %s already exists.\n' "$VERSION" >&2
             exit 1
           fi
-          (cd dist && sha256sum --check SHA256SUMS.txt)
-          gh release create "$VERSION" dist/* --repo "$GITHUB_REPOSITORY" \
+          gh release create "$VERSION" builds/release-a/* --repo "$GITHUB_REPOSITORY" \
             --draft --target "$GITHUB_SHA" --title "$VERSION" --generate-notes \
-            --notes 'Standalone builds for Windows, macOS, and Linux (x86-64 and ARM64). Check the downloaded archives against SHA256SUMS.txt.'
+            --notes 'Two separate Ubuntu runners rebuilt and compared all release archives byte for byte. Check the downloaded archives against SHA256SUMS.txt.'
