@@ -18,6 +18,7 @@ import (
 )
 
 const maxHeaderSize = 128 << 20
+const maxSymlinkDepth = 40
 
 type index struct {
 	Files *directory `json:"files"`
@@ -275,7 +276,7 @@ func (a *Archive) List(out io.Writer, states bool) error {
 }
 
 func (a *Archive) resolve(name string) (string, *entry, error) {
-	for range 40 {
+	for hops := 0; ; hops++ {
 		dir := a.files
 		prefix := ""
 		for rest := name; ; {
@@ -286,6 +287,9 @@ func (a *Archive) resolve(name string) (string, *entry, error) {
 			}
 			prefix = path.Join(prefix, part)
 			if e.Link != "" {
+				if hops == maxSymlinkDepth {
+					return "", nil, errors.New("too many symbolic link levels")
+				}
 				name = path.Join(e.Link, tail)
 				break
 			}
@@ -298,5 +302,4 @@ func (a *Archive) resolve(name string) (string, *entry, error) {
 			rest, dir = tail, e.Files
 		}
 	}
-	return "", nil, errors.New("too many symbolic link levels")
 }

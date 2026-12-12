@@ -2,6 +2,7 @@ package asar
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -113,6 +114,44 @@ func TestExtractFileThroughDirectoryLink(t *testing.T) {
 	out, err := os.ReadFile(filepath.Join(temp, "file"))
 	if err != nil || string(out) != "abc" {
 		t.Fatalf("bad file content %q: %v", out, err)
+	}
+}
+
+func TestResolveSymlinkDepth(t *testing.T) {
+	for _, depth := range []int{39, 40, 41} {
+		for _, throughDirectory := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%d-links/directory=%t", depth, throughDirectory), func(t *testing.T) {
+				files := newDirectory()
+				file := &entry{}
+				final := "target"
+				name := "link-0"
+				if throughDirectory {
+					target := newDirectory()
+					target.entries["file"] = file
+					files.entries["target"] = &entry{Files: target}
+					name += "/file"
+					final += "/file"
+				} else {
+					files.entries["target"] = file
+				}
+				for i := range depth {
+					target := fmt.Sprintf("link-%d", i+1)
+					if i+1 == depth {
+						target = "target"
+					}
+					files.entries[fmt.Sprintf("link-%d", i)] = &entry{Link: target}
+				}
+				archive := &Archive{files: files}
+				got, e, err := archive.resolve(name)
+				if depth > maxSymlinkDepth {
+					if err == nil || !strings.Contains(err.Error(), "too many symbolic link levels") {
+						t.Fatalf("expected a symlink depth error, got %v", err)
+					}
+				} else if err != nil || got != final || e != file {
+					t.Fatalf("resolve(%q) = %q, %p, %v; want %q, %p, nil", name, got, e, err, final, file)
+				}
+			})
+		}
 	}
 }
 
