@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -119,6 +120,36 @@ func TestListAndExtractWithUnusableEntries(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(out); err != nil || len(entries) != 1 || entries[0].Name() != "intact" {
 		t.Fatalf("unexpected files in output: %v, %v", entries, err)
+	}
+}
+
+func TestListQuotesPathsWithControlCharacters(t *testing.T) {
+	files := newDirectory()
+	names := []string{"路面 data.txt", "line\nbreak", "escape\x1b", "control\u009b", "bidi\u202e", "separator\u2028"}
+	for _, name := range names {
+		files.entries[name] = &entry{}
+		files.names = append(files.names, name)
+	}
+	files.entries["line\nbreak"].Unpacked = true
+	archive := &Archive{files: files}
+	var output bytes.Buffer
+	if err := archive.List(&output, true); err != nil {
+		t.Fatal(err)
+	}
+	var want strings.Builder
+	for i, name := range names {
+		display := filepath.FromSlash("/" + name)
+		if i != 0 {
+			display = strconv.Quote(display)
+		}
+		prefix := "pack   : "
+		if name == "line\nbreak" {
+			prefix = "unpack : "
+		}
+		fmt.Fprintln(&want, prefix+display)
+	}
+	if output.String() != want.String() {
+		t.Fatalf("list = %q; want %q", output.String(), want.String())
 	}
 }
 

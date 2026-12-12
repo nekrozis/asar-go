@@ -31,7 +31,7 @@ asar extract app.asar out
 
 Packing records SHA-256 hashes for each file and its blocks. Reading also supports archives without integrity metadata. When repacking an Electron app that uses embedded ASAR integrity validation, update the embedded header hash in the app's packaging workflow.
 
-`list` shows entries from the archive index. `extract-file` checks the requested file and the links it follows. If a file range or a link target is unusable, `extract` reports that entry and continues with the rest of the archive.
+`list` shows entries from the archive index. Paths with control characters, bidirectional controls, or line separators are quoted and escaped. `extract-file` checks the requested file and the links it follows. If a file range or a link target is unusable, `extract` reports that entry and continues with the rest of the archive.
 
 Pass `--verify` to `extract` or `extract-file` to verify each regular file against its recorded SHA-256 hashes before replacing the destination. Verification requires integrity metadata for each file and covers both packed and unpacked data. It checks data against the archive header. Establish trust in the header separately when authenticity matters.
 

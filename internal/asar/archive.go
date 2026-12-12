@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const maxHeaderSize = 128 << 20
@@ -261,7 +262,13 @@ func (a *Archive) List(out io.Writer, states bool) error {
 				prefix = "unpack : "
 			}
 		}
-		_, err := fmt.Fprintln(out, prefix+filepath.FromSlash("/"+name))
+		display := filepath.FromSlash("/" + name)
+		if strings.ContainsFunc(name, func(r rune) bool {
+			return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == '\u2028' || r == '\u2029'
+		}) {
+			display = strconv.Quote(display)
+		}
+		_, err := fmt.Fprintln(out, prefix+display)
 		return err
 	})
 }
