@@ -8,7 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -94,20 +96,10 @@ func TestUpstreamInterop(t *testing.T) {
 	temp := t.TempDir()
 	t.Chdir(temp)
 	upstream := func(args ...string) []byte {
-		t.Helper()
-		result, err := exec.Command("node", append([]string{oracle}, args...)...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("upstream %v: %v\n%s", args, err, result)
-		}
-		return normalLines(result)
+		return runUpstream(t, oracle, args...)
 	}
 	ours := func(args ...string) []byte {
-		t.Helper()
-		var out bytes.Buffer
-		if err := run(args, &out); err != nil {
-			t.Fatalf("Go CLI %v: %v", args, err)
-		}
-		return normalLines(out.Bytes())
+		return runTestCLI(t, args...)
 	}
 	if got := string(upstream("--version")); strings.TrimSpace(got) != "v4.3.4" {
 		t.Fatalf("unexpected oracle version: %q", got)
@@ -184,6 +176,87 @@ if (!isDeepStrictEqual(left, right)) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("archive metadata differs: %v\n%s", err, out)
 	}
+	t.Run("symlinks", func(t *testing.T) {
+		testUpstreamSymlinks(t, oracle)
+	})
+}
+
+func testUpstreamSymlinks(t *testing.T, oracle string) {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	data := []byte("linked content")
+	writeTestFile(t, "app/docs/readme.txt", data)
+	if err := os.MkdirAll("app/nested", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{
+		"app/nested/alias.txt": "../docs/readme.txt",
+		"app/dir-link":         "docs",
+	} {
+		if err := os.Symlink(filepath.FromSlash(target), filepath.FromSlash(name)); err != nil {
+			const privilegeNotHeld = syscall.Errno(1314)
+			if runtime.GOOS == "windows" && (errors.Is(err, os.ErrPermission) || errors.Is(err, privilegeNotHeld)) {
+				t.Skipf("symbolic links unavailable: %v", err)
+			}
+			t.Fatal(err)
+		}
+	}
+	runUpstream(t, oracle, "pack", "app", "node.asar")
+	runTestCLI(t, "pack", "app", "go.asar")
+
+	goList := runTestCLI(t, "list", "go.asar")
+	nodeList := runUpstream(t, oracle, "list", "node.asar")
+	if !bytes.Equal(goList, nodeList) {
+		t.Fatalf("packed link lists differ:\nGo:\n%s\nupstream:\n%s", goList, nodeList)
+	}
+	runTestCLI(t, "extract", "node.asar", "go-out", "--verify")
+	runUpstream(t, oracle, "extract", "go.asar", "node-out")
+	for _, output := range []string{"go-out", "node-out"} {
+		alias := filepath.Join(output, "nested", "alias.txt")
+		assertContent(t, alias, data)
+		if runtime.GOOS == "windows" {
+			continue
+		}
+		assertLink(t, alias, "../docs/readme.txt")
+		assertLink(t, filepath.Join(output, "dir-link"), "docs")
+		assertContent(t, filepath.Join(output, "dir-link", "readme.txt"), data)
+	}
+	for _, path := range []string{"dir-link/readme.txt", "nested/alias.txt"} {
+		path = filepath.FromSlash(path)
+		runTestCLI(t, "extract-file", "node.asar", path, "--verify")
+		assertContent(t, filepath.Base(path), data)
+		if err := os.Remove(filepath.Base(path)); err != nil {
+			t.Fatal(err)
+		}
+		runUpstream(t, oracle, "extract-file", "go.asar", path)
+		assertContent(t, filepath.Base(path), data)
+	}
+}
+
+func assertLink(t *testing.T, name, want string) {
+	t.Helper()
+	got, err := os.Readlink(name)
+	if err != nil || filepath.ToSlash(got) != want {
+		t.Fatalf("link %q points to %q, %v; want %q", name, got, err, want)
+	}
+}
+
+func runUpstream(t *testing.T, oracle string, args ...string) []byte {
+	t.Helper()
+	result, err := exec.Command("node", append([]string{oracle}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("upstream %v: %v\n%s", args, err, result)
+	}
+	return normalLines(result)
+}
+
+func runTestCLI(t *testing.T, args ...string) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	if err := run(args, &out); err != nil {
+		t.Fatalf("Go CLI %v: %v", args, err)
+	}
+	return normalLines(out.Bytes())
 }
 
 func normalLines(data []byte) []byte {

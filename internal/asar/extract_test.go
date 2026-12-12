@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -168,7 +169,8 @@ func TestVerifyDoesNotPublishCorruptFiles(t *testing.T) {
 func makeTestSymlink(t *testing.T, target, name string) {
 	t.Helper()
 	if err := os.Symlink(target, name); err != nil {
-		if runtime.GOOS == "windows" && errors.Is(err, os.ErrPermission) {
+		const privilegeNotHeld = syscall.Errno(1314)
+		if runtime.GOOS == "windows" && (errors.Is(err, os.ErrPermission) || errors.Is(err, privilegeNotHeld)) {
 			t.Skipf("symbolic links unavailable: %v", err)
 		}
 		t.Fatal(err)
